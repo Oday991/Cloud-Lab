@@ -1,0 +1,60 @@
+name: Cloud Proof - Windows Build
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build-and-test:
+    runs-on: windows-2025
+    timeout-minutes: 5
+
+    steps:
+      - name: Build Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist -Force
+
+          @'
+          using System;
+          class Program {
+              static void Main() {
+                  Console.WriteLine("CLOUD LAB - SUCCESS");
+                  Console.WriteLine("Built on GitHub Cloud");
+              }
+          }
+          '@ | Set-Content Program.cs
+
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+
+          & $compiler /nologo /target:exe /out:dist/CloudLab.exe Program.cs
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Build failed"
+          }
+
+      - name: Test application
+        shell: pwsh
+        run: |
+          $result = & .\dist\CloudLab.exe
+
+          if ($result -notcontains "CLOUD LAB - SUCCESS") {
+              throw "Test failed"
+          }
+
+          @"
+          STATUS: PASS
+          OS: $env:RUNNER_OS
+          CPU: $env:NUMBER_OF_PROCESSORS
+          RUN ID: $env:GITHUB_RUN_ID
+          "@ | Set-Content dist/REPORT.txt
+
+      - name: Deliver application
+        uses: actions/upload-artifact@v7
+        with:
+          name: CloudLab-Windows
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
