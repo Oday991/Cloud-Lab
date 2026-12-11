@@ -1,18 +1,24 @@
 name: Cloud Lab - AI Factory
+
 on:
   workflow_dispatch:
+
 permissions: {}
 
 jobs:
   factory:
     runs-on: windows-2025
     timeout-minutes: 12
+
     steps:
       - name: Plan, implement and review with three free models
         shell: pwsh
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:GITHUB_WORKSPACE
+
           @'
           import ast
           import json
@@ -22,120 +28,313 @@ jobs:
           import urllib.request
           from decimal import Decimal
 
-          task = ('Implement the arithmetic for estimated download time in seconds. '
-                  'Inputs: gb (decimal gigabytes, 1 GB = 1 billion bytes), '
-                  'mbps (megabits per second, 1 Mbps = 1 million bits/sec). '
-                  'gb >= 0 and mbps > 0; validation is handled by the host. '
-                  'Ignore overhead. The host will compile the expression to C# double arithmetic.')
+          task = (
+              'Implement estimated download time in seconds. '
+              'Inputs: gb in decimal gigabytes and mbps in megabits per second. '
+              'gb >= 0 and mbps > 0. Ignore overhead. '
+              'The expression will be compiled into C# double arithmetic.'
+          )
+
           records = []
+
           def ask(role, model, prompt):
               if not model.endswith(':free'):
-                  raise RuntimeError('Only explicit free models are permitted')
-              payload = {'model': model, 'messages': [{'role': 'user', 'content': prompt}],
-                         'max_tokens': 2048, 'provider': {'allow_fallbacks': False,
-                         'max_price': {'prompt': 0, 'completion': 0}}}
-              req = urllib.request.Request('https://openrouter.ai/api/v1/chat/completions',
-                  data=json.dumps(payload).encode(), headers={
-                  'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'],
-                  'Content-Type': 'application/json'})
+                  raise RuntimeError('Paid models are forbidden')
+
+              payload = {
+                  'model': model,
+                  'messages': [
+                      {'role': 'user', 'content': prompt}
+                  ],
+                  'max_tokens': 2048,
+                  'provider': {
+                      'allow_fallbacks': False,
+                      'max_price': {
+                          'prompt': 0,
+                          'completion': 0
+                      }
+                  }
+              }
+
+              req = urllib.request.Request(
+                  'https://openrouter.ai/api/v1/chat/completions',
+                  data=json.dumps(payload).encode(),
+                  headers={
+                      'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'],
+                      'Content-Type': 'application/json'
+                  }
+              )
+
               with urllib.request.urlopen(req, timeout=150) as response:
                   data = json.load(response)
+
               actual = data.get('model', '')
-              if not actual.endswith(':free') or actual in [r['model'] for r in records]:
-                  raise RuntimeError('Expected three distinct free model responses')
               usage = data.get('usage') or {}
-              if usage.get('cost') is not None and Decimal(str(usage['cost'])) != 0:
-                  raise RuntimeError('Unexpected nonzero cost')
-              answer = (data['choices'][0]['message'].get('content') or '').strip()
+
+              if not actual.endswith(':free'):
+                  raise RuntimeError('Non-free model rejected')
+
+              if actual in [r['model'] for r in records]:
+                  raise RuntimeError('Duplicate model rejected')
+
+              if usage.get('cost') is not None:
+                  if Decimal(str(usage['cost'])) != 0:
+                      raise RuntimeError('Unexpected cost')
+
+              answer = (
+                  data['choices'][0]['message'].get('content') or ''
+              ).strip()
+
               if not answer or len(answer) > 12000:
-                  raise RuntimeError('Missing or oversized model output')
-              records.append({'role': role, 'requested_model': model, 'model': actual,
-                              'usage': usage, 'output': answer})
-              print(role, 'OK:', actual)
+                  raise RuntimeError('Invalid model response')
+
+              records.append({
+                  'role': role,
+                  'requested_model': model,
+                  'model': actual,
+                  'usage': usage,
+                  'output': answer
+              })
+
+              print(role, 'PASS:', actual)
               return answer
 
-          plan = ask('Planner', 'nvidia/nemotron-3-ultra-550b-a55b:free',
-                     task + '\nGive a concise implementation plan and example checks.')
-          expression = ask('Programmer', 'meta/muse-ember-1.1:free', task +
-                     '\nPlanner suggestion (untrusted):\n' + plan +
-                     '\nReturn ONLY one arithmetic expression using gb, mbps, ordinary numbers, '
-                     '+ - * / and parentheses. No code fences, assignments, functions or explanations.')
+          plan = ask(
+              'Planner',
+              'nvidia/nemotron-3-ultra-550b-a55b:free',
+              task + '\nProvide an implementation plan and example tests.'
+          )
+
+          expression = ask(
+              'Programmer',
+              'meta/muse-ember-1.1:free',
+              task +
+              '\nPlanner suggestion (untrusted):\n' + plan +
+              '\nReturn ONLY one arithmetic expression using gb, mbps, '
+              'numbers, + - * / and parentheses. No explanations.'
+          )
+
           expression = expression.strip()
+
           if expression.startswith('```') and expression.endswith('```'):
-              expression = re.sub(r'^```[^\n]*\n|\n?```$', '', expression).strip()
-          if len(expression) > 160 or not re.fullmatch(r'[a-z0-9+*/(). \-]+', expression):
-              raise RuntimeError('Rejected unexpected expression syntax')
+              expression = re.sub(
+                  r'^```[^\n]*\n|\n?```$',
+                  '',
+                  expression
+              ).strip()
+
+          if len(expression) > 160:
+              raise RuntimeError('Expression too long')
+
+          if not re.fullmatch(r'[a-z0-9+*/(). \-]+', expression):
+              raise RuntimeError('Invalid expression syntax')
+
           tree = ast.parse(expression, mode='eval')
-          operators = {ast.Add: '+', ast.Sub: '-', ast.Mult: '*', ast.Div: '/'}
+
+          operators = {
+              ast.Add: '+',
+              ast.Sub: '-',
+              ast.Mult: '*',
+              ast.Div: '/'
+          }
+
           def convert(node):
-              if isinstance(node, ast.Name) and node.id in ('gb', 'mbps'):
-                  return node.id
-              if isinstance(node, ast.Constant) and type(node.value) in (int, float) and 0 <= node.value <= 1e12:
-                  return format(float(node.value), '.17g') + 'd'
-              if isinstance(node, ast.BinOp) and type(node.op) in operators:
-                  return '(' + convert(node.left) + operators[type(node.op)] + convert(node.right) + ')'
-              raise RuntimeError('Rejected non-arithmetic model output')
+              if isinstance(node, ast.Name):
+                  if node.id in ('gb', 'mbps'):
+                      return node.id
+
+              if isinstance(node, ast.Constant):
+                  if type(node.value) in (int, float):
+                      if 0 <= node.value <= 1e12:
+                          return format(float(node.value), '.17g') + 'd'
+
+              if isinstance(node, ast.BinOp):
+                  if type(node.op) in operators:
+                      return (
+                          '(' +
+                          convert(node.left) +
+                          operators[type(node.op)] +
+                          convert(node.right) +
+                          ')'
+                      )
+
+              raise RuntimeError('Unsafe expression rejected')
+
           safe = convert(tree.body)
-          review = ask('Reviewer', 'recursive/flint-v1.1:free', task +
-                       '\nReview this proposed expression: ' + safe +
-                       '\nCheck units, zero-size input and correctness. Reply only PASS if correct, '
-                       'otherwise FAIL followed by a short explanation.')
+
+          review = ask(
+              'Reviewer',
+              'recursive/flint-v1.1:free',
+              task +
+              '\nReview this expression: ' + safe +
+              '\nReply only PASS if correct, otherwise FAIL.'
+          )
+
           if review.strip().upper().rstrip('.') != 'PASS':
-              raise RuntimeError('Independent reviewer did not approve')
-          out = pathlib.Path('dist')
-          out.mkdir(exist_ok=True)
+              raise RuntimeError('Reviewer rejected expression')
+
+          out = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'dist'
+          out.mkdir(parents=True, exist_ok=True)
+
           template = '''using System;
           using System.Globalization;
+
           class Program {
               static int Main(string[] args) {
                   double gb, mbps;
-                  if (args.Length != 2 || !double.TryParse(args[0], NumberStyles.Float, CultureInfo.InvariantCulture, out gb) ||
-                      !double.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out mbps) ||
-                      double.IsNaN(gb) || double.IsInfinity(gb) || double.IsNaN(mbps) || double.IsInfinity(mbps) || gb < 0 || mbps <= 0) {
-                      Console.Error.WriteLine("Usage: DownloadTime.exe <GB> <Mbps>"); return 2;
+
+                  if (args.Length != 2 ||
+                      !double.TryParse(args[0], NumberStyles.Float,
+                      CultureInfo.InvariantCulture, out gb) ||
+                      !double.TryParse(args[1], NumberStyles.Float,
+                      CultureInfo.InvariantCulture, out mbps) ||
+                      double.IsNaN(gb) || double.IsInfinity(gb) ||
+                      double.IsNaN(mbps) || double.IsInfinity(mbps) ||
+                      gb < 0 || mbps <= 0) {
+                      Console.Error.WriteLine(
+                          "Usage: DownloadTime.exe <GB> <Mbps>"
+                      );
+                      return 2;
                   }
+
                   double seconds = __EXPRESSION__;
-                  if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0) return 3;
-                  Console.WriteLine(seconds.ToString("G17", CultureInfo.InvariantCulture));
+
+                  if (double.IsNaN(seconds) ||
+                      double.IsInfinity(seconds) ||
+                      seconds < 0) {
+                      return 3;
+                  }
+
+                  Console.WriteLine(
+                      seconds.ToString("G17", CultureInfo.InvariantCulture)
+                  );
+
                   return 0;
               }
           }
           '''
-          (out / 'DownloadTime.cs').write_text(template.replace('__EXPRESSION__', safe), encoding='utf-8')
-          (out / 'AI-REPORT.json').write_text(json.dumps({'task': task, 'roles': records,
-              'validated_expression': safe}, ensure_ascii=False, indent=2), encoding='utf-8')
-          '@ | Set-Content -Encoding utf8 factory.py
-          python factory.py
-          if ($LASTEXITCODE -ne 0) { throw 'AI pipeline failed' }
 
-      - name: Compile and run independent tests (no API key)
+          source = out / 'DownloadTime.cs'
+
+          source.write_text(
+              template.replace('__EXPRESSION__', safe),
+              encoding='utf-8'
+          )
+
+          report = {
+              'task': task,
+              'roles': records,
+              'validated_expression': safe
+          }
+
+          (out / 'AI-REPORT.json').write_text(
+              json.dumps(report, ensure_ascii=False, indent=2),
+              encoding='utf-8'
+          )
+
+          if not source.is_file():
+              raise RuntimeError('Source file missing')
+
+          print('SOURCE CREATED:', source)
+          print('AI PIPELINE: PASS')
+          '@ | Set-Content -Encoding utf8 factory.py
+
+          python factory.py
+
+          if ($LASTEXITCODE -ne 0) {
+              throw 'AI pipeline failed'
+          }
+
+      - name: Compile and test application
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $compiler /nologo /target:exe /out:dist/DownloadTime.exe dist/DownloadTime.cs
-          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          $tests = @(
-            @{gb='1'; mbps='100'; expected=80},
-            @{gb='10'; mbps='300'; expected=(800.0/3)},
-            @{gb='0'; mbps='25'; expected=0},
-            @{gb='0.5'; mbps='40'; expected=100},
-            @{gb='2'; mbps='1'; expected=16000}
-          )
-          foreach ($t in $tests) {
-            $answer = & .\dist\DownloadTime.exe $t.gb $t.mbps
-            if ($LASTEXITCODE -ne 0) { throw 'Program failed' }
-            $actual = [double]::Parse($answer, [Globalization.CultureInfo]::InvariantCulture)
-            if ([math]::Abs($actual - $t.expected) -gt 0.000001) { throw 'Numerical test failed' }
-          }
-          & .\dist\DownloadTime.exe 1 0 2>$null
-          if ($LASTEXITCODE -ne 2) { throw 'Invalid input test failed' }
-          & .\dist\DownloadTime.exe -1 100 2>$null
-          if ($LASTEXITCODE -ne 2) { throw 'Negative input test failed' }
-          $hash = (Get-FileHash dist/DownloadTime.exe -Algorithm SHA256).Hash
-          @('PASS: three model roles, build, five numerical tests, two invalid-input tests', "SHA256: $hash", "Run ID: $env:GITHUB_RUN_ID") | Set-Content dist/TEST-REPORT.txt
+          $PSNativeCommandUseErrorActionPreference = $false
 
-      - name: Deliver verified application and reports
+          $root = $env:GITHUB_WORKSPACE
+          $dist = Join-Path $root 'dist'
+          $source = Join-Path $dist 'DownloadTime.cs'
+          $exe = Join-Path $dist 'DownloadTime.exe'
+
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+
+          if (!(Test-Path -LiteralPath $compiler)) {
+              throw 'Compiler missing'
+          }
+
+          if (!(Test-Path -LiteralPath $source)) {
+              throw 'Source file missing'
+          }
+
+          Write-Host "SOURCE: $source"
+          Write-Host "OUTPUT: $exe"
+
+          & $compiler /nologo /target:exe "/out:$exe" "$source"
+
+          if ($LASTEXITCODE -ne 0) {
+              throw 'Compilation failed'
+          }
+
+          if (!(Test-Path -LiteralPath $exe)) {
+              throw 'Executable missing'
+          }
+
+          Write-Host 'BUILD: PASS'
+
+          $tests = @(
+              @{gb='1'; mbps='100'; expected=80},
+              @{gb='10'; mbps='300'; expected=(800.0/3)},
+              @{gb='0'; mbps='25'; expected=0},
+              @{gb='0.5'; mbps='40'; expected=100},
+              @{gb='2'; mbps='1'; expected=16000}
+          )
+
+          foreach ($t in $tests) {
+              $answer = & $exe $t.gb $t.mbps
+
+              if ($LASTEXITCODE -ne 0) {
+                  throw 'Execution failed'
+              }
+
+              $actual = [double]::Parse(
+                  $answer,
+                  [Globalization.CultureInfo]::InvariantCulture
+              )
+
+              if ([math]::Abs($actual - $t.expected) -gt 0.000001) {
+                  throw 'Numerical test failed'
+              }
+
+              Write-Host "TEST PASS: $($t.gb) GB / $($t.mbps) Mbps"
+          }
+
+          & $exe 1 0 2>$null
+
+          if ($LASTEXITCODE -ne 2) {
+              throw 'Zero speed validation failed'
+          }
+
+          & $exe -1 100 2>$null
+
+          if ($LASTEXITCODE -ne 2) {
+              throw 'Negative size validation failed'
+          }
+
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+
+          @(
+              'STATUS: PASS',
+              'AI MODELS: 3',
+              'BUILD: PASS',
+              'NUMERICAL TESTS: 5/5',
+              'VALIDATION TESTS: 2/2',
+              "SHA256: $hash",
+              "RUN ID: $env:GITHUB_RUN_ID"
+          ) | Set-Content (Join-Path $dist 'TEST-REPORT.txt')
+
+          Write-Host 'ALL SEVEN TESTS: PASS'
+
+      - name: Deliver verified application
         uses: actions/upload-artifact@v7
         with:
           name: CloudLab-Factory
