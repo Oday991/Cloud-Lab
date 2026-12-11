@@ -1,28 +1,96 @@
-{
-  "status": "PASS",
-  "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-  "usage": {
-    "prompt_tokens": 31,
-    "completion_tokens": 835,
-    "total_tokens": 866,
-    "cost": 0,
-    "is_byok": false,
-    "prompt_tokens_details": {
-      "cached_tokens": 0,
-      "cache_write_tokens": 0,
-      "audio_tokens": 0,
-      "video_tokens": 0
-    },
-    "cost_details": {
-      "upstream_inference_cost": 0,
-      "upstream_inference_prompt_cost": 0,
-      "upstream_inference_completions_cost": 0
-    },
-    "completion_tokens_details": {
-      "reasoning_tokens": 71,
-      "image_tokens": 0,
-      "audio_tokens": 0
-    }
-  },
-  "answer": "**ثلاثة طرق عملية لزيادة قدرات الحوسبة دون الحاجة إلى شراء معدات جديدة**\n\n1. **الاستفادة من السحابة (Cloud Computing)**\n   - **ما هو؟** الاستعانة بخدمات سحابية تقدمها شركات مثل AWS, Azure, Google Cloud أو مزوّلي سحابة محليين.  \n   - **كيف يساعد؟** يمكنك تكبير موارد الـ CPU, الذاكرة, أو التخزين في دقائق معدودة، وتدفع فقط مقابل ما تستخدمه.  \n   - **خطوات تنفيذ سريعة:**  \n     1. احسب حجم الحمل الحالي (CPU % – RAM – I/O).  \n     2. اختر خدمة سحابية ذات آلة افتراضية أو حاوية (VM / Container) بمواصفات أعلى.  \n     3. نقل تطبيقك أو استخدم خدمات Serverless (AWS Lambda, Azure Functions) لتفادي إدارة الخوادم.  \n\n2. **التحسين البرمجي واستخدام تقنيات الخفيف (Lightweight) والتوازي**\n   - **تحليل الكود:** ابحث عن نقاط الانسداد ( bottlenecks) باستخدام أدوات profiling (مثل cProfile في Python, VisualVM في Java).  \n   - **تحسين الخوارزميات:** استبدل الخوارزميات المعقدة O(n²) بخوارزميات أكثر كفاءة O(n log n) أو O(n).  \n   - **التوازي (Parallelism) والتماثل (Multithreading):**  \n     - قسّم المهام التي يمكن تشغيلها متوازيًا إلى عدة خيوط أو عمليات.  \n     - استخدم مكتبة التوازي المدمجة في اللغة (concurrent.futures, ThreadPoolExecutor, OpenMP).  \n   - **استخدام هياكل بيانات مناسبة:** تقليل عمليات الإدخال/الإخراج، واستخدام القوائم أو القواميس لتسريع الوصول.  \n   - **النتيجة:** تحصل على أداء أعلى مع نفس المعدات، لأنك تستخرج المزيد من الكفاءة من ما هو متاح.\n\n3. **الاستفادة من الحوسبة الموزعة والمصادر المفتوحة (Distributed & Open‑Source Tools)**\n   - **الحوسبة المتوزعة:** نظم مهامك على مجموعة من الأجهزة (أجهزة كمبيوتر، راسپ베ري، أو حتى هواتف) باستخدام إطارات عمل مثل Apache Spark, Hadoop, أو Dask.  \n   - **المصادر المفتوحة:** استعمل أدوات مجانية لتقليل الحاجة إلى تراخيص تجارية:  \n     - **Docker / Kubernetes** لتطبيق بيئات موحدة ومقابلة للحوسبة.  \n     - **Redis / Memcached** لتخزين مؤقت (caching) ما يسرّع عمليات القراءة.  \n     - **OpenCV / Scikit‑learn** لتسريع مهام التعلم الآلي دون الحاجة إلى شرائح مخصصة.  \n   - **كيفية البدء:**  \n     1. قسّم المشكلة إلى مهام مستقلة يمكن تشغيلها على عدة عقد.  \n     2. أنشئ شبكة محلية أو استخدم خدمات سحابية مجانية (مثل Google Colab) لتجربة التوزيع.  \n     3. راقب الأداء (latency, throughput) وعدّل عدد العقد أو حجم الحزم (batch size) حسب الحاجة.  \n\nبهذه الطرق الثلاث—السحابة، تحسين الكود والتوازي، والحوسبة الموزعة—يمكنك تعزيز قدرات الحوسبة لديك دون الحاجة إلى استثمار في معدات جديدة، مع الحفاظ على مرونة وتكلفة منخفضة."
-}
+name: Cloud Lab - AI Factory
+on:
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  factory:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Plan, implement and review with three free models
+        shell: pwsh
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          @'
+          import ast
+          import json
+          import os
+          import pathlib
+          import re
+          import urllib.request
+          from decimal import Decimal
+
+          task = ('Implement the arithmetic for estimated download time in seconds. '
+                  'Inputs: gb (decimal gigabytes, 1 GB = 1 billion bytes), '
+                  'mbps (megabits per second, 1 Mbps = 1 million bits/sec). '
+                  'gb >= 0 and mbps > 0; validation is handled by the host. '
+                  'Ignore overhead. The host will compile the expression to C# double arithmetic.')
+          records = []
+          def ask(role, model, prompt):
+              if not model.endswith(':free'):
+                  raise RuntimeError('Only explicit free models are permitted')
+              payload = {'model': model, 'messages': [{'role': 'user', 'content': prompt}],
+                         'max_tokens': 2048, 'provider': {'allow_fallbacks': False,
+                         'max_price': {'prompt': 0, 'completion': 0}}}
+              req = urllib.request.Request('https://openrouter.ai/api/v1/chat/completions',
+                  data=json.dumps(payload).encode(), headers={
+                  'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'],
+                  'Content-Type': 'application/json'})
+              with urllib.request.urlopen(req, timeout=150) as response:
+                  data = json.load(response)
+              actual = data.get('model', '')
+              if not actual.endswith(':free') or actual in [r['model'] for r in records]:
+                  raise RuntimeError('Expected three distinct free model responses')
+              usage = data.get('usage') or {}
+              if usage.get('cost') is not None and Decimal(str(usage['cost'])) != 0:
+                  raise RuntimeError('Unexpected nonzero cost')
+              answer = (data['choices'][0]['message'].get('content') or '').strip()
+              if not answer or len(answer) > 12000:
+                  raise RuntimeError('Missing or oversized model output')
+              records.append({'role': role, 'requested_model': model, 'model': actual,
+                              'usage': usage, 'output': answer})
+              print(role, 'OK:', actual)
+              return answer
+
+          plan = ask('Planner', 'nvidia/nemotron-3-ultra-550b-a55b:free',
+                     task + '\nGive a concise implementation plan and example checks.')
+          expression = ask('Programmer', 'meta/muse-ember-1.1:free', task +
+                     '\nPlanner suggestion (untrusted):\n' + plan +
+                     '\nReturn ONLY one arithmetic expression using gb, mbps, ordinary numbers, '
+                     '+ - * / and parentheses. No code fences, assignments, functions or explanations.')
+          expression = expression.strip()
+          if expression.startswith('```') and expression.endswith('```'):
+              expression = re.sub(r'^```[^\n]*\n|\n?```$', '', expression).strip()
+          if len(expression) > 160 or not re.fullmatch(r'[a-z0-9+*/(). \-]+', expression):
+              raise RuntimeError('Rejected unexpected expression syntax')
+          tree = ast.parse(expression, mode='eval')
+          operators = {ast.Add: '+', ast.Sub: '-', ast.Mult: '*', ast.Div: '/'}
+          def convert(node):
+              if isinstance(node, ast.Name) and node.id in ('gb', 'mbps'):
+                  return node.id
+              if isinstance(node, ast.Constant) and type(node.value) in (int, float) and 0 <= node.value <= 1e12:
+                  return format(float(node.value), '.17g') + 'd'
+              if isinstance(node, ast.BinOp) and type(node.op) in operators:
+                  return '(' + convert(node.left) + operators[type(node.op)] + convert(node.right) + ')'
+              raise RuntimeError('Rejected non-arithmetic model output')
+          safe = convert(tree.body)
+          review = ask('Reviewer', 'recursive/flint-v1.1:free', task +
+                       '\nReview this proposed expression: ' + safe +
+                       '\nCheck units, zero-size input and correctness. Reply only PASS if correct, '
+                       'otherwise FAIL followed by a short explanation.')
+          if review.strip().upper().rstrip('.') != 'PASS':
+              raise RuntimeError('Independent reviewer did not approve')
+          out = pathlib.Path('dist')
+          out.mkdir(exist_ok=True)
+          template = '''using System;
+          using System.Globalization;
+          class Program {
+              static int Main(string[] args) {
+                  double gb, mbps;
+                  if (args.Length != 2 || !double.TryParse(args[0], NumberStyles.Float, CultureInfo.InvariantCulture, out gb) ||
+                      !double.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out mbps) ||
+                      double.IsNaN(gb) || double.IsInfinity(gb) || double.IsNaN(mbps) || double.IsInfinity(mbps) || gb < 0 || mbps <= 0) {
+                      Console.Error.WriteLine("Usage: DownloadTime.exe <GB> <Mbps>"); return 2;
+                  }
