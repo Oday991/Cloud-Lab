@@ -94,3 +94,51 @@ jobs:
                       double.IsNaN(gb) || double.IsInfinity(gb) || double.IsNaN(mbps) || double.IsInfinity(mbps) || gb < 0 || mbps <= 0) {
                       Console.Error.WriteLine("Usage: DownloadTime.exe <GB> <Mbps>"); return 2;
                   }
+                  double seconds = __EXPRESSION__;
+                  if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0) return 3;
+                  Console.WriteLine(seconds.ToString("G17", CultureInfo.InvariantCulture));
+                  return 0;
+              }
+          }
+          '''
+          (out / 'DownloadTime.cs').write_text(template.replace('__EXPRESSION__', safe), encoding='utf-8')
+          (out / 'AI-REPORT.json').write_text(json.dumps({'task': task, 'roles': records,
+              'validated_expression': safe}, ensure_ascii=False, indent=2), encoding='utf-8')
+          '@ | Set-Content -Encoding utf8 factory.py
+          python factory.py
+          if ($LASTEXITCODE -ne 0) { throw 'AI pipeline failed' }
+
+      - name: Compile and run independent tests (no API key)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $compiler /nologo /target:exe /out:dist/DownloadTime.exe dist/DownloadTime.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $tests = @(
+            @{gb='1'; mbps='100'; expected=80},
+            @{gb='10'; mbps='300'; expected=(800.0/3)},
+            @{gb='0'; mbps='25'; expected=0},
+            @{gb='0.5'; mbps='40'; expected=100},
+            @{gb='2'; mbps='1'; expected=16000}
+          )
+          foreach ($t in $tests) {
+            $answer = & .\dist\DownloadTime.exe $t.gb $t.mbps
+            if ($LASTEXITCODE -ne 0) { throw 'Program failed' }
+            $actual = [double]::Parse($answer, [Globalization.CultureInfo]::InvariantCulture)
+            if ([math]::Abs($actual - $t.expected) -gt 0.000001) { throw 'Numerical test failed' }
+          }
+          & .\dist\DownloadTime.exe 1 0 2>$null
+          if ($LASTEXITCODE -ne 2) { throw 'Invalid input test failed' }
+          & .\dist\DownloadTime.exe -1 100 2>$null
+          if ($LASTEXITCODE -ne 2) { throw 'Negative input test failed' }
+          $hash = (Get-FileHash dist/DownloadTime.exe -Algorithm SHA256).Hash
+          @('PASS: three model roles, build, five numerical tests, two invalid-input tests', "SHA256: $hash", "Run ID: $env:GITHUB_RUN_ID") | Set-Content dist/TEST-REPORT.txt
+
+      - name: Deliver verified application and reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: CloudLab-Factory
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
