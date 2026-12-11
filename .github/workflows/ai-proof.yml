@@ -1,0 +1,73 @@
+name: Cloud Lab - Free AI
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ai-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Connect to Free AI
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        shell: bash
+        run: |
+          python3 <<'PY'
+          import os
+          import json
+          import urllib.request
+
+          payload = {
+              "model": "openrouter/free",
+              "messages": [
+                  {
+                      "role": "user",
+                      "content": "Explain in Arabic three practical ways to increase computing capabilities without buying hardware."
+                  }
+              ],
+              "max_tokens": 2048
+          }
+
+          request = urllib.request.Request(
+              "https://openrouter.ai/api/v1/chat/completions",
+              data=json.dumps(payload).encode(),
+              headers={
+                  "Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
+                  "Content-Type": "application/json"
+              }
+          )
+
+          with urllib.request.urlopen(request, timeout=120) as response:
+              result = json.load(response)
+
+          answer = result["choices"][0]["message"]["content"]
+
+          if not answer or not answer.strip():
+              raise RuntimeError("Empty AI response")
+
+          report = {
+              "status": "PASS",
+              "model": result.get("model"),
+              "usage": result.get("usage"),
+              "answer": answer
+          }
+
+          os.makedirs("dist", exist_ok=True)
+
+          with open("dist/AI-REPORT.json", "w", encoding="utf-8") as f:
+              json.dump(report, f, ensure_ascii=False, indent=2)
+
+          print("AI CONNECTION: SUCCESS")
+          print("MODEL:", result.get("model"))
+          PY
+
+      - name: Deliver AI Result
+        uses: actions/upload-artifact@v7
+        with:
+          name: CloudLab-AI
+          path: dist/
+          retention-days: 1
